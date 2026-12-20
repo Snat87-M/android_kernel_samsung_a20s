@@ -1,0 +1,62 @@
+name: Build Kernel A20s v5
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu python3 cpio lz4
+
+      - name: Configurar
+        run: |
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            DTC_EXT=$PWD/tools/dtc HOSTCFLAGS=-fcommon \
+            a20s_eur_open_defconfig
+
+      - name: Compilar
+        run: |
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            DTC_EXT=$PWD/tools/dtc HOSTCFLAGS=-fcommon KCFLAGS=-w \
+            -j$(nproc) > build.log 2>&1
+          STATUS=$?
+          if [ $STATUS -ne 0 ]; then
+            echo "================ ERRORES ================"
+            grep -n -E "error:|Error [0-9]+|No rule to make|undefined reference|multiple definition|fatal error" build.log | head -60
+            echo "============ ULTIMAS 60 LINEAS ============"
+            tail -n 60 build.log
+            exit $STATUS
+          fi
+          if [ ! -f out/arch/arm64/boot/Image.gz-dtb ]; then
+            echo "NO SE GENERO Image.gz-dtb"
+            tail -n 60 build.log
+            exit 1
+          fi
+          echo "KERNEL COMPILADO OK"
+
+      - name: Asegurar log
+        if: always()
+        run: touch build.log
+
+      - name: Subir artefactos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: a20s-kernel-build
+          retention-days: 30
+          path: |
+            build.log
+            out/arch/arm64/boot/Image.gz-dtb
+            out/arch/arm64/boot/dts/qcom/sdm450-pmi632-mtp-s3-S86117AA1.dtbo
